@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+env/
+*.egg-info/
+
+# Django
+*.log
+db.sqlite3
+media/
+
+# Environment variables (NEVER push!)
+.env
+
+# Node
+node_modules/
+
+# React Native
+.expo/
+ios/Pods/
+android/.gradle/
+android/app/build/
+
+# Mac
+.DS_Store
+
+# Docker
+*.dockerignore
+
+# Bot index
+bot/index/
