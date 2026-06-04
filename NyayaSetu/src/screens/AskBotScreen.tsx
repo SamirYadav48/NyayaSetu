@@ -1,28 +1,30 @@
 // src/screens/AskBotScreen.tsx
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TextInput, TouchableOpacity,
   StatusBar, ScrollView, KeyboardAvoidingView, Platform,
-  Alert, ActivityIndicator, Image, Modal,
+  Alert, ActivityIndicator, Image, Modal, PermissionsAndroid,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLanguage } from '../context/LanguageContext';
-import {
-  launchCamera,
-  launchImageLibrary,
-  ImagePickerResponse,
-} from 'react-native-image-picker';
+import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import DocumentPicker from 'react-native-document-picker';
-import RNFS from 'react-native-fs';
+import Voice from '@react-native-voice/voice';
 import { BOT_BASE } from '../config';
 
+type Source = {
+  law: string;
+  section: string;
+  title: string;
+};
 
 type QAPair = {
   question: string;
   answer: string;
   law: string;
-  sources: any[];
+  sources: Source[];
+  isStreaming?: boolean;
   attachment?: {
     type: 'image' | 'pdf';
     uri?: string;
@@ -30,20 +32,73 @@ type QAPair = {
   };
 };
 
+type Attachment = {
+  type: 'image' | 'pdf';
+  uri: string;
+  base64?: string;
+  name?: string;
+  mimeType?: string;
+};
+
 const AskBotScreen = ({ navigation }: any) => {
   const { language } = useLanguage();
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [conversation, setConversation] = useState<QAPair[]>([]);
-  const [attachment, setAttachment] = useState<{
-    type: 'image' | 'pdf';
-    uri: string;
-    base64?: string;
-    name?: string;
-    mimeType?: string;
-  } | null>(null);
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
+
+  const t = {
+    English: {
+      header: 'Legal Assistant',
+      title: 'Ask a legal question',
+      subtitle: 'Type, upload a document, or use voice.',
+      placeholder: 'Describe your legal issue...',
+      commonTopics: 'COMMON TOPICS',
+      getHelp: 'Ask →',
+      loading: 'Analysing your question...',
+      transcribing: 'Processing voice...',
+      recording: 'Recording... tap mic to stop',
+      sources: 'Sources',
+      disclaimer: 'AI-generated legal info. Consult a lawyer for professional advice.',
+      followUp: 'Ask a follow up question below',
+      attachMenu: 'Attach Document',
+      camera: 'Take Photo',
+      gallery: 'Choose from Gallery',
+      pdf: 'Upload PDF',
+      cancel: 'Cancel',
+      attachedImage: 'Image attached',
+      attachedPdf: 'PDF attached',
+      remove: '✕',
+      placeholderDoc: 'Ask about this document...',
+    },
+    Nepali: {
+      header: 'कानूनी सहायक',
+      title: 'कानूनी प्रश्न सोध्नुहोस्',
+      subtitle: 'टाइप गर्नुहोस्, कागजात अपलोड गर्नुहोस् वा आवाज प्रयोग गर्नुहोस्।',
+      placeholder: 'आफ्नो कानुनी समस्या बताउनुहोस्...',
+      commonTopics: 'सामान्य विषयहरू',
+      getHelp: 'सोध्नुहोस् →',
+      loading: 'विश्लेषण गर्दै...',
+      transcribing: 'आवाज प्रशोधन गर्दै...',
+      recording: 'रेकर्ड गर्दै... रोक्न थिच्नुहोस्',
+      sources: 'स्रोतहरू',
+      disclaimer: 'AI-उत्पन्न कानूनी जानकारी। वकिल सम्पर्क गर्नुहोस्।',
+      followUp: 'तलको बाकसमा थप प्रश्न सोध्नुहोस्',
+      attachMenu: 'कागजात संलग्न गर्नुहोस्',
+      camera: 'फोटो खिच्नुहोस्',
+      gallery: 'ग्यालेरीबाट छान्नुहोस्',
+      pdf: 'PDF अपलोड',
+      cancel: 'रद्द गर्नुहोस्',
+      attachedImage: 'छवि संलग्न',
+      attachedPdf: 'PDF संलग्न',
+      remove: '✕',
+      placeholderDoc: 'यो कागजातको बारेमा सोध्नुहोस्।',
+    },
+  }[language];
 
   const topics = {
     English: [
@@ -64,201 +119,288 @@ const AskBotScreen = ({ navigation }: any) => {
     ],
   }[language];
 
-  const t = {
-    English: {
-      header: 'Legal Assistant',
-      title: 'Ask a legal question',
-      subtitle: 'Type, upload a document, or take a photo.',
-      placeholder: 'Ask about the document or type your question...',
-      detected: 'DETECTED',
-      commonTopics: 'COMMON TOPICS',
-      getHelp: 'Ask →',
-      loading: 'Analysing...',
-      answerTitle: 'Answer',
-      sources: 'Sources',
-      disclaimer: 'AI-generated legal info. Consult a lawyer for professional advice.',
-      followUp: 'Ask a follow up question below',
-      attachMenu: 'Attach Document',
-      camera: '📷 Take Photo',
-      gallery: '🖼️ Choose from Gallery',
-      pdf: '📄 Upload PDF',
-      cancel: 'Cancel',
-      attachedImage: '📷 Image attached',
-      attachedPdf: '📄 PDF attached',
-      removeAttachment: '✕',
-      placeholderWithAttachment: 'Ask about this document...',
-    },
-    Nepali: {
-      header: 'कानूनी सहायक',
-      title: 'कानूनी प्रश्न सोध्नुहोस्',
-      subtitle: 'टाइप गर्नुहोस्, कागजात अपलोड गर्नुहोस् वा फोटो खिच्नुहोस्।',
-      placeholder: 'कागजातको बारेमा सोध्नुहोस् वा प्रश्न लेख्नुहोस्...',
-      detected: 'पहिचान भयो',
-      commonTopics: 'सामान्य विषयहरू',
-      getHelp: 'सोध्नुहोस् →',
-      loading: 'विश्लेषण गर्दै...',
-      answerTitle: 'उत्तर',
-      sources: 'स्रोतहरू',
-      disclaimer: 'AI-उत्पन्न कानूनी जानकारी। व्यावसायिक सल्लाहको लागि वकिल सम्पर्क गर्नुहोस्।',
-      followUp: 'तलको बाकसमा थप प्रश्न सोध्नुहोस्',
-      attachMenu: 'कागजात संलग्न गर्नुहोस्',
-      camera: '📷 फोटो खिच्नुहोस्',
-      gallery: '🖼️ ग्यालेरीबाट छान्नुहोस्',
-      pdf: '📄 PDF अपलोड',
-      cancel: 'रद्द गर्नुहोस्',
-      attachedImage: '📷 छवि संलग्न',
-      attachedPdf: '📄 PDF संलग्न',
-      removeAttachment: '✕',
-      placeholderWithAttachment: 'यो कागजातको बारेमा सोध्नुहोस्...',
-    },
-  }[language];
+  // ── Voice setup ────────────────────────────────────
+  useEffect(() => {
+    Voice.onSpeechResults = (e: any) => {
+      const results = e.value || [];
+      const transcript = results[results.length - 1];
+      if (transcript?.trim()) {
+        setInput(transcript.trim());
+      }
+      setIsRecording(false);
+      setIsTranscribing(false);
+    };
+
+    Voice.onSpeechEnd = () => {
+      setIsRecording(false);
+      setIsTranscribing(false);
+    };
+
+    Voice.onSpeechError = (e: any) => {
+      setIsRecording(false);
+      setIsTranscribing(false);
+      const code = String(e?.error?.code || '');
+      if (code === '9') {
+        Alert.alert('Permission Denied', 'Please allow microphone access in Settings.');
+      } else if (code !== '203' && code !== '7' && code !== '5') {
+        console.log('Voice error:', e);
+      }
+    };
+
+    return () => {
+      Voice.destroy().then(Voice.removeAllListeners).catch(() => {});
+    };
+  }, []);
+
+  const requestMicPermission = async () => {
+    if (Platform.OS === 'ios') return true;
+    try {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+        {
+          title: 'Microphone Permission',
+          message: 'App needs microphone to record your voice',
+          buttonPositive: 'OK',
+        }
+      );
+      return granted === PermissionsAndroid.RESULTS.GRANTED;
+    } catch {
+      return false;
+    }
+  };
+
+  // ── Start recording ────────────────────────────────
+  const startRecording = async () => {
+    if (isRecording) return;
+    const hasPermission = await requestMicPermission();
+    if (!hasPermission) {
+      Alert.alert('Permission Denied', 'Please allow microphone access in Settings.');
+      return;
+    }
+    try {
+      await Voice.start('en-US');
+      setIsRecording(true);
+      setIsTranscribing(false);
+    } catch (err) {
+      console.error('Recording start error:', err);
+      Alert.alert('Error', 'Could not start voice recording. Please try again.');
+    }
+  };
+
+  // ── Stop recording ─────────────────────────────────
+  const stopRecording = async () => {
+    if (!isRecording) return;
+    try {
+      await Voice.stop();
+    } catch (err) {
+      console.error('Stop voice error:', err);
+    }
+    setIsRecording(false);
+    setIsTranscribing(false);
+  };
+
+  const handleMicPress = () => {
+    if (isRecording) stopRecording();
+    else startRecording();
+  };
 
   // ── Camera ─────────────────────────────────────────
   const handleCamera = () => {
     setShowAttachMenu(false);
-    launchCamera(
-      { mediaType: 'photo', includeBase64: true, quality: 0.7 },
-      (response: ImagePickerResponse) => {
-        if (response.assets && response.assets[0]) {
-          const asset = response.assets[0];
-          setAttachment({
-            type: 'image',
-            uri: asset.uri || '',
-            base64: asset.base64 || '',
-            mimeType: asset.type || 'image/jpeg',
-          });
+    setTimeout(() => {
+      launchCamera(
+        { mediaType: 'photo', includeBase64: true, quality: 0.7, saveToPhotos: false },
+        (response) => {
+          if (response.didCancel) return;
+          if (response.errorCode) {
+            Alert.alert('Camera Error', response.errorMessage || 'Could not open camera');
+            return;
+          }
+          const asset = response.assets?.[0];
+          if (asset?.uri) {
+            setAttachment({
+              type: 'image',
+              uri: asset.uri,
+              base64: asset.base64 || '',
+              mimeType: asset.type || 'image/jpeg',
+            });
+          }
         }
-      }
-    );
+      );
+    }, 500);
   };
 
   // ── Gallery ────────────────────────────────────────
   const handleGallery = () => {
     setShowAttachMenu(false);
-    launchImageLibrary(
-      { mediaType: 'photo', includeBase64: true, quality: 0.7 },
-      (response: ImagePickerResponse) => {
-        if (response.assets && response.assets[0]) {
-          const asset = response.assets[0];
-          setAttachment({
-            type: 'image',
-            uri: asset.uri || '',
-            base64: asset.base64 || '',
-            mimeType: asset.type || 'image/jpeg',
-          });
+    setTimeout(() => {
+      launchImageLibrary(
+        { mediaType: 'photo', includeBase64: true, quality: 0.7 },
+        (response) => {
+          if (response.didCancel) return;
+          if (response.errorCode) {
+            Alert.alert('Gallery Error', response.errorMessage || 'Could not open gallery');
+            return;
+          }
+          const asset = response.assets?.[0];
+          if (asset?.uri) {
+            setAttachment({
+              type: 'image',
+              uri: asset.uri,
+              base64: asset.base64 || '',
+              mimeType: asset.type || 'image/jpeg',
+            });
+          }
         }
-      }
-    );
+      );
+    }, 500);
   };
 
   // ── PDF ────────────────────────────────────────────
   const handlePDF = async () => {
     setShowAttachMenu(false);
-    try {
-      const result = await DocumentPicker.pickSingle({
-        type: [DocumentPicker.types.pdf],
-      });
-
-      setAttachment({
-        type: 'pdf',
-        uri: result.uri,
-        name: result.name || 'document.pdf',
-        mimeType: 'application/pdf',
-      });
-    } catch (err) {
-      if (!DocumentPicker.isCancel(err)) {
-        Alert.alert('Error', 'Could not open document picker');
+    setTimeout(async () => {
+      try {
+        const result = await DocumentPicker.pickSingle({
+          type: [DocumentPicker.types.pdf],
+          copyTo: 'cachesDirectory',
+        });
+        const fileUri = result.fileCopyUri || result.uri;
+        if (!fileUri) {
+          Alert.alert('Error', 'Could not read the PDF file path. Please try again.');
+          return;
+        }
+        setAttachment({
+          type: 'pdf',
+          uri: fileUri,
+          name: result.name || 'document.pdf',
+          mimeType: 'application/pdf',
+        });
+      } catch (err: any) {
+        if (!DocumentPicker.isCancel(err)) {
+          Alert.alert('Error', 'Could not open the PDF. Please try a different file.');
+        }
       }
-    }
+    }, 500);
   };
 
   // ── Submit ─────────────────────────────────────────
   const handleGetHelp = async () => {
     if (!input.trim() && !attachment) return;
 
-    const currentQuestion = input.trim() ||
-      (attachment?.type === 'pdf'
-        ? 'Please analyse this legal document and explain what it says.'
-        : 'Please analyse this legal document image and explain what it says.');
+    const currentQuestion = input.trim() || (
+      attachment?.type === 'pdf'
+        ? 'Please analyse this legal document and explain what it says and what my rights are.'
+        : 'Please analyse this legal document image and explain what it says and what my rights are.'
+    );
+
+    setLoading(true);
+    setInput('');
+    const savedAttachment = attachment;
+    setAttachment(null);
+
+    
+    setConversation(prev => [...prev, {
+      question: currentQuestion,
+      answer: '',
+      law: '',
+      sources: [],
+      isStreaming: true,
+      attachment: savedAttachment ? {
+        type: savedAttachment.type,
+        uri: savedAttachment.uri,
+        name: savedAttachment.name,
+      } : undefined,
+    }]);
+
+    
+    setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }, 100);
 
     try {
-      setLoading(true);
-      setInput('');
-
       const token = await AsyncStorage.getItem('access_token');
       if (!token) {
-        Alert.alert('Error', 'Please login again.');
+        Alert.alert('Session Expired', 'Please login again.');
         navigation.navigate('LoginPage');
         return;
       }
 
-      // ── Build form data ──────────────────────────
-      const formData = new FormData();
-      formData.append('question', currentQuestion);
+      let response: Response;
 
-      if (attachment) {
-        if (attachment.type === 'image' && attachment.base64) {
-          // Convert base64 back to blob for upload
+      if (savedAttachment) {
+        const formData = new FormData();
+        formData.append('question', currentQuestion);
+
+        if (savedAttachment.type === 'image') {
           formData.append('image', {
-            uri: attachment.uri,
-            type: attachment.mimeType || 'image/jpeg',
+            uri: savedAttachment.uri,
+            type: savedAttachment.mimeType || 'image/jpeg',
             name: 'photo.jpg',
           } as any);
-        } else if (attachment.type === 'pdf') {
+        } else if (savedAttachment.type === 'pdf') {
           formData.append('pdf', {
-            uri: attachment.uri,
+            uri: savedAttachment.uri,
             type: 'application/pdf',
-            name: attachment.name || 'document.pdf',
+            name: savedAttachment.name || 'document.pdf',
           } as any);
         }
-      }
 
-      const response = await fetch(`${BOT_BASE}/ask/`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'multipart/form-data',
-        },
-        body: formData,
-      });
+        response = await fetch(`${BOT_BASE}/ask/`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${token}` },
+          body: formData,
+        });
+      } else {
+        response = await fetch(`${BOT_BASE}/ask/`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ question: currentQuestion }),
+        });
+      }
 
       const data = await response.json();
 
       if (!response.ok) {
-        Alert.alert('Error', data.error || 'Something went wrong.');
+        
+        setConversation(prev => prev.slice(0, -1));
+        Alert.alert('Error', data.error || 'Something went wrong. Please try again.');
         setInput(currentQuestion);
         return;
       }
 
-      // ── Add to conversation ──────────────────────
-      setConversation(prev => [...prev, {
-        question: currentQuestion,
-        answer: data.answer,
-        law: data.law || '',
-        sources: data.sources || [],
-        attachment: attachment ? {
-          type: attachment.type,
-          uri: attachment.uri,
-          name: attachment.name,
-        } : undefined,
-      }]);
-
-      // Clear attachment after sending
-      setAttachment(null);
+      
+      setConversation(prev => {
+        const updated = [...prev];
+        updated[updated.length - 1] = {
+          ...updated[updated.length - 1],
+          answer: data.answer,
+          law: data.law || '',
+          sources: data.sources || [],
+          isStreaming: false,
+        };
+        return updated;
+      });
 
       setTimeout(() => {
         scrollViewRef.current?.scrollToEnd({ animated: true });
       }, 300);
 
-    } catch (err) {
-      Alert.alert('Connection Error', 'Could not connect to server.');
+    } catch (err: any) {
+      console.error('Bot error:', err);
+      
+      setConversation(prev => prev.slice(0, -1));
+      Alert.alert('Connection Error', 'Could not connect to server. Please check your internet connection.');
       setInput(currentQuestion);
     } finally {
       setLoading(false);
     }
   };
 
-  const canSubmit = (input.trim() || attachment) && !loading;
+  const canSubmit = !!(input.trim() || attachment) && !loading;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -270,12 +412,12 @@ const AskBotScreen = ({ navigation }: any) => {
           <Text style={styles.backBtn}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{t.header}</Text>
-        {conversation.length > 0 && (
-          <TouchableOpacity onPress={() => setConversation([])}>
-            <Text style={styles.clearBtn}>Clear</Text>
-          </TouchableOpacity>
-        )}
-        {conversation.length === 0 && <View style={{ width: 40 }} />}
+        {conversation.length > 0
+          ? <TouchableOpacity onPress={() => setConversation([])}>
+              <Text style={styles.clearBtn}>Clear</Text>
+            </TouchableOpacity>
+          : <View style={{ width: 40 }} />
+        }
       </View>
 
       <KeyboardAvoidingView
@@ -289,7 +431,6 @@ const AskBotScreen = ({ navigation }: any) => {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Title — only when empty */}
           {conversation.length === 0 && (
             <>
               <Text style={styles.title}>{t.title}</Text>
@@ -297,21 +438,20 @@ const AskBotScreen = ({ navigation }: any) => {
             </>
           )}
 
-          {/* ── Conversation ──────────────────────── */}
+          {/* Conversation */}
           {conversation.map((qa, index) => (
             <View key={index} style={styles.qaPair}>
 
-              {/* Question bubble */}
+              {/* Question bubble — always shows immediately */}
               <View style={styles.questionBubble}>
-                {/* Show attachment preview in bubble */}
-                {qa.attachment && qa.attachment.type === 'image' && (
+                {qa.attachment?.type === 'image' && qa.attachment.uri && (
                   <Image
                     source={{ uri: qa.attachment.uri }}
                     style={styles.attachmentPreview}
                     resizeMode="cover"
                   />
                 )}
-                {qa.attachment && qa.attachment.type === 'pdf' && (
+                {qa.attachment?.type === 'pdf' && (
                   <View style={styles.pdfPreview}>
                     <Text style={styles.pdfPreviewText}>
                       📄 {qa.attachment.name || 'document.pdf'}
@@ -321,32 +461,51 @@ const AskBotScreen = ({ navigation }: any) => {
                 <Text style={styles.questionText}>{qa.question}</Text>
               </View>
 
-              {/* Answer bubble */}
+              {/* Answer bubble — shows spinner while loading, answer when done */}
               <View style={styles.answerBubble}>
-                {qa.law ? (
-                  <View style={styles.lawBadge}>
-                    <Text style={styles.lawBadgeText}>⚖️ {qa.law}</Text>
+                {qa.isStreaming ? (
+                  // Loading state
+                  <View style={styles.answerLoadingRow}>
+                    <ActivityIndicator color="#1D4ED8" size="small" />
+                    <Text style={styles.answerLoadingText}>{t.loading}</Text>
                   </View>
-                ) : null}
-                <Text style={styles.answerText}>{qa.answer}</Text>
-                {qa.sources && qa.sources.length > 0 && (
-                  <View style={styles.sourcesRow}>
-                    <Text style={styles.sourcesLabel}>📚 {t.sources}: </Text>
-                    <Text style={styles.sourcesText}>
-                      {qa.sources.map((s: any) => `Section ${s.section}`).join(', ')}
-                    </Text>
-                  </View>
+                ) : (
+                  // Answer ready
+                  <>
+                    {qa.law ? (
+                      <View style={styles.lawBadge}>
+                        <Text style={styles.lawBadgeText}>⚖️ {qa.law}</Text>
+                      </View>
+                    ) : null}
+                    <Text style={styles.answerText}>{qa.answer}</Text>
+                    {qa.sources?.length > 0 && (
+                      <View style={styles.sourcesRow}>
+                        <Text style={styles.sourcesLabel}>📚 {t.sources}: </Text>
+                        <Text style={styles.sourcesText}>
+                          {qa.sources.map((s: any) => `Section ${s.section}`).join(', ')}
+                        </Text>
+                      </View>
+                    )}
+                  </>
                 )}
                 <Text style={styles.disclaimer}>⚠️ {t.disclaimer}</Text>
               </View>
             </View>
           ))}
 
-          {/* Loading */}
-          {loading && (
+          {/* Recording indicator */}
+          {isRecording && (
+            <View style={styles.recordingBubble}>
+              <Text>🔴</Text>
+              <Text style={styles.recordingText}>{t.recording}</Text>
+            </View>
+          )}
+
+          {/* Transcribing indicator */}
+          {isTranscribing && (
             <View style={styles.loadingBubble}>
-              <ActivityIndicator color="#1D4ED8" size="small" />
-              <Text style={styles.loadingText}>{t.loading}</Text>
+              <ActivityIndicator color="#7C3AED" size="small" />
+              <Text style={styles.loadingText}>{t.transcribing}</Text>
             </View>
           )}
 
@@ -355,7 +514,7 @@ const AskBotScreen = ({ navigation }: any) => {
             <Text style={styles.followUpHint}>💬 {t.followUp}</Text>
           )}
 
-          {/* Topics — only when empty */}
+          {/* Common Topics — only on empty screen */}
           {conversation.length === 0 && (
             <>
               <Text style={styles.topicsLabel}>{t.commonTopics}</Text>
@@ -363,17 +522,11 @@ const AskBotScreen = ({ navigation }: any) => {
                 {topics.map((topic) => (
                   <TouchableOpacity
                     key={topic}
-                    style={[
-                      styles.topicPill,
-                      input === topic && styles.topicPillActive,
-                    ]}
+                    style={[styles.topicPill, input === topic && styles.topicPillActive]}
                     onPress={() => setInput(topic)}
                     disabled={loading}
                   >
-                    <Text style={[
-                      styles.topicText,
-                      input === topic && styles.topicTextActive,
-                    ]}>
+                    <Text style={[styles.topicText, input === topic && styles.topicTextActive]}>
                       {topic}
                     </Text>
                   </TouchableOpacity>
@@ -381,18 +534,13 @@ const AskBotScreen = ({ navigation }: any) => {
               </View>
             </>
           )}
-
         </ScrollView>
 
-        {/* ── Attachment Preview Bar ─────────────── */}
+        {/* Attachment Preview Bar */}
         {attachment && (
           <View style={styles.attachmentBar}>
             {attachment.type === 'image' ? (
-              <Image
-                source={{ uri: attachment.uri }}
-                style={styles.attachmentThumb}
-                resizeMode="cover"
-              />
+              <Image source={{ uri: attachment.uri }} style={styles.attachmentThumb} resizeMode="cover" />
             ) : (
               <View style={styles.pdfThumb}>
                 <Text style={styles.pdfThumbText}>📄</Text>
@@ -403,23 +551,18 @@ const AskBotScreen = ({ navigation }: any) => {
                 ? t.attachedImage
                 : `📄 ${attachment.name || t.attachedPdf}`}
             </Text>
-            <TouchableOpacity
-              onPress={() => setAttachment(null)}
-              style={styles.removeBtn}
-            >
-              <Text style={styles.removeBtnText}>{t.removeAttachment}</Text>
+            <TouchableOpacity onPress={() => setAttachment(null)} style={styles.removeBtn}>
+              <Text style={styles.removeBtnText}>{t.remove}</Text>
             </TouchableOpacity>
           </View>
         )}
 
-        {/* ── Input Bar ─────────────────────────── */}
+        {/* Input Bar */}
         <View style={styles.inputBar}>
-
-          {/* Attach button */}
           <TouchableOpacity
             style={styles.attachBtn}
             onPress={() => setShowAttachMenu(true)}
-            disabled={loading}
+            disabled={loading || isRecording}
           >
             <Text style={styles.attachBtnText}>📎</Text>
           </TouchableOpacity>
@@ -427,19 +570,33 @@ const AskBotScreen = ({ navigation }: any) => {
           <View style={styles.inputWrapper}>
             <TextInput
               style={styles.textInput}
-              placeholder={attachment ? t.placeholderWithAttachment : t.placeholder}
-              placeholderTextColor="#9CA3AF"
+              placeholder={
+                isRecording ? t.recording
+                : isTranscribing ? t.transcribing
+                : attachment ? t.placeholderDoc
+                : t.placeholder
+              }
+              placeholderTextColor={isRecording ? '#EF4444' : '#9CA3AF'}
               value={input}
               onChangeText={setInput}
               multiline
-              editable={!loading}
+              editable={!loading && !isRecording && !isTranscribing}
             />
-            <TouchableOpacity style={styles.micBtn} disabled={loading}>
-              <Text style={styles.micIcon}>🎤</Text>
+            <TouchableOpacity
+              style={[
+                styles.micBtn,
+                isRecording && styles.micBtnRecording,
+                isTranscribing && styles.micBtnTranscribing,
+              ]}
+              onPress={handleMicPress}
+              disabled={loading || isTranscribing}
+            >
+              <Text style={styles.micIcon}>
+                {isTranscribing ? '⏳' : isRecording ? '⏹️' : '🎤'}
+              </Text>
             </TouchableOpacity>
           </View>
 
-          {/* Send button */}
           <TouchableOpacity
             style={[styles.sendButton, !canSubmit && styles.sendButtonDisabled]}
             onPress={handleGetHelp}
@@ -448,10 +605,9 @@ const AskBotScreen = ({ navigation }: any) => {
             <Text style={styles.sendButtonText}>{t.getHelp}</Text>
           </TouchableOpacity>
         </View>
-
       </KeyboardAvoidingView>
 
-      {/* ── Attach Menu Modal ──────────────────── */}
+      {/* Attach Menu Modal */}
       <Modal
         visible={showAttachMenu}
         transparent
@@ -465,29 +621,21 @@ const AskBotScreen = ({ navigation }: any) => {
         >
           <View style={styles.attachMenuCard}>
             <Text style={styles.attachMenuTitle}>{t.attachMenu}</Text>
-
             <TouchableOpacity style={styles.attachOption} onPress={handleCamera}>
               <Text style={styles.attachOptionText}>{t.camera}</Text>
             </TouchableOpacity>
-
             <TouchableOpacity style={styles.attachOption} onPress={handleGallery}>
               <Text style={styles.attachOptionText}>{t.gallery}</Text>
             </TouchableOpacity>
-
             <TouchableOpacity style={styles.attachOption} onPress={handlePDF}>
               <Text style={styles.attachOptionText}>{t.pdf}</Text>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.cancelOption}
-              onPress={() => setShowAttachMenu(false)}
-            >
+            <TouchableOpacity style={styles.cancelOption} onPress={() => setShowAttachMenu(false)}>
               <Text style={styles.cancelOptionText}>{t.cancel}</Text>
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
       </Modal>
-
     </SafeAreaView>
   );
 };
@@ -507,23 +655,23 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16 },
   title: { fontSize: 24, fontWeight: '800', color: '#0F172A', marginBottom: 6 },
   subtitle: { fontSize: 14, color: '#64748B', marginBottom: 20 },
-
-  // ── Conversation ──────────────────────────────────
   qaPair: { marginBottom: 16 },
+
+  // Question bubble
   questionBubble: {
     backgroundColor: '#1D4ED8', borderRadius: 18,
     borderBottomRightRadius: 4, padding: 14,
     marginBottom: 8, alignSelf: 'flex-end', maxWidth: '85%',
   },
   questionText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
-  attachmentPreview: {
-    width: 200, height: 150, borderRadius: 10, marginBottom: 8,
-  },
+  attachmentPreview: { width: 200, height: 150, borderRadius: 10, marginBottom: 8 },
   pdfPreview: {
     backgroundColor: 'rgba(255,255,255,0.2)',
     borderRadius: 8, padding: 8, marginBottom: 8,
   },
   pdfPreviewText: { color: '#FFFFFF', fontSize: 13 },
+
+  // Answer bubble
   answerBubble: {
     backgroundColor: '#FFFFFF', borderRadius: 18,
     borderBottomLeftRadius: 4, padding: 14,
@@ -532,6 +680,11 @@ const styles = StyleSheet.create({
     shadowColor: '#000', shadowOpacity: 0.04,
     shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1,
   },
+  answerLoadingRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    paddingVertical: 4,
+  },
+  answerLoadingText: { fontSize: 14, color: '#64748B' },
   lawBadge: {
     backgroundColor: '#EEF2FF', borderRadius: 20,
     paddingHorizontal: 10, paddingVertical: 4,
@@ -543,6 +696,8 @@ const styles = StyleSheet.create({
   sourcesLabel: { fontSize: 12, color: '#64748B', fontWeight: '700' },
   sourcesText: { fontSize: 12, color: '#64748B', flex: 1 },
   disclaimer: { fontSize: 11, color: '#94A3B8', marginTop: 8, fontStyle: 'italic' },
+
+  // Loading / recording bubbles
   loadingBubble: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: '#FFFFFF', borderRadius: 18,
@@ -551,12 +706,20 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: '#F1F5F9', marginBottom: 16,
   },
   loadingText: { fontSize: 14, color: '#64748B' },
+  recordingBubble: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: '#FEF2F2', borderRadius: 18,
+    borderBottomLeftRadius: 4, padding: 14,
+    alignSelf: 'flex-start', gap: 8,
+    borderWidth: 1, borderColor: '#FECACA', marginBottom: 16,
+  },
+  recordingText: { fontSize: 14, color: '#EF4444', fontWeight: '600' },
   followUpHint: {
     textAlign: 'center', fontSize: 12,
     color: '#94A3B8', marginBottom: 8, fontStyle: 'italic',
   },
 
-  // ── Topics ────────────────────────────────────────
+  // Topics
   topicsLabel: {
     fontSize: 12, fontWeight: '700',
     color: '#94A3B8', letterSpacing: 1, marginBottom: 12, marginTop: 8,
@@ -571,31 +734,27 @@ const styles = StyleSheet.create({
   topicText: { fontSize: 13, fontWeight: '600', color: '#0F172A' },
   topicTextActive: { color: '#1D4ED8' },
 
-  // ── Attachment Bar ────────────────────────────────
+  // Attachment bar
   attachmentBar: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: '#EEF2FF', paddingHorizontal: 16,
     paddingVertical: 10, gap: 10,
     borderTopWidth: 1, borderTopColor: '#DBEAFE',
   },
-  attachmentThumb: {
-    width: 40, height: 40, borderRadius: 8,
-  },
+  attachmentThumb: { width: 40, height: 40, borderRadius: 8 },
   pdfThumb: {
     width: 40, height: 40, borderRadius: 8,
     backgroundColor: '#DBEAFE', alignItems: 'center', justifyContent: 'center',
   },
   pdfThumbText: { fontSize: 20 },
-  attachmentName: {
-    flex: 1, fontSize: 13, color: '#1D4ED8', fontWeight: '600',
-  },
+  attachmentName: { flex: 1, fontSize: 13, color: '#1D4ED8', fontWeight: '600' },
   removeBtn: {
     width: 28, height: 28, borderRadius: 14,
     backgroundColor: '#1D4ED8', alignItems: 'center', justifyContent: 'center',
   },
   removeBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
 
-  // ── Input Bar ─────────────────────────────────────
+  // Input bar
   inputBar: {
     flexDirection: 'row', alignItems: 'flex-end',
     paddingHorizontal: 12, paddingVertical: 12,
@@ -620,9 +779,11 @@ const styles = StyleSheet.create({
   },
   micBtn: {
     width: 32, height: 32, borderRadius: 16,
-    backgroundColor: '#EEF2FF', alignItems: 'center', justifyContent: 'center',
-    marginLeft: 8,
+    backgroundColor: '#EEF2FF', alignItems: 'center',
+    justifyContent: 'center', marginLeft: 8,
   },
+  micBtnRecording: { backgroundColor: '#FEE2E2' },
+  micBtnTranscribing: { backgroundColor: '#EDE9FE' },
   micIcon: { fontSize: 16 },
   sendButton: {
     backgroundColor: '#1D4ED8', borderRadius: 24,
@@ -632,7 +793,7 @@ const styles = StyleSheet.create({
   sendButtonDisabled: { backgroundColor: '#CBD5E1' },
   sendButtonText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
 
-  // ── Attach Menu Modal ─────────────────────────────
+  // Modal
   modalOverlay: {
     flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'flex-end',
@@ -662,4 +823,3 @@ const styles = StyleSheet.create({
 });
 
 export default AskBotScreen;
-

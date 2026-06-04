@@ -1,25 +1,27 @@
 # bot/views.py
+import os
+import base64
+import json
+import PyPDF2
+import concurrent.futures
+
+from django.utils import timezone
+
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from django.utils import timezone
-import os
-import base64
-import json
-import PyPDF2
-from .models import Query
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-import numpy as np
+
 from sentence_transformers import SentenceTransformer
 from .models import Query, LegalChunk, LegalDocument
 
 embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
 
 
+# ── Upload Legal Document ──────────────────────────────────────────────────────
+
 class UploadLegalDocumentView(APIView):
-    """Admin uploads JSON legal file → processed → stored in PostgreSQL"""
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
 
@@ -33,17 +35,12 @@ class UploadLegalDocumentView(APIView):
         description = request.data.get('description', '').strip()
 
         if not json_file or not name or not law_category:
-            return Response(
-                {'error': 'File, name and law_category are required'},
-                status=400
-            )
+            return Response({'error': 'File, name and law_category are required'}, status=400)
 
         try:
-            # ── Parse JSON file ──────────────────────
             content = json_file.read().decode('utf-8')
             data = json.loads(content)
 
-            # ── Create document record ───────────────
             doc = LegalDocument.objects.create(
                 name=name,
                 filename=json_file.name,
@@ -52,20 +49,15 @@ class UploadLegalDocumentView(APIView):
                 uploaded_by=request.user,
             )
 
-            # ── Extract chunks ───────────────────────
             chunks = extract_chunks_from_data(data, law_category)
 
             if not chunks:
                 doc.delete()
                 return Response({'error': 'No content found in JSON file'}, status=400)
 
-            # ── Generate embeddings ──────────────────
             texts = [c['text'] for c in chunks]
-            embeddings = embedding_model.encode(
-                texts, show_progress_bar=False, batch_size=32
-            )
+            embeddings = embedding_model.encode(texts, show_progress_bar=False, batch_size=32)
 
-            # ── Save to PostgreSQL ───────────────────
             chunk_objects = []
             for chunk, embedding in zip(chunks, embeddings):
                 chunk_objects.append(LegalChunk(
@@ -79,8 +71,6 @@ class UploadLegalDocumentView(APIView):
                 ))
 
             LegalChunk.objects.bulk_create(chunk_objects)
-
-            # ── Update chunk count ───────────────────
             doc.chunk_count = len(chunk_objects)
             doc.save()
 
@@ -96,10 +86,8 @@ class UploadLegalDocumentView(APIView):
             return Response({'error': str(e)}, status=500)
 
     def get(self, request):
-        """List all uploaded documents"""
         if not request.user.is_staff:
             return Response({'error': 'Admin only'}, status=403)
-
         docs = LegalDocument.objects.all()
         return Response([
             {
@@ -117,21 +105,18 @@ class UploadLegalDocumentView(APIView):
         ])
 
     def delete(self, request):
-        """Delete a document and its chunks"""
         if not request.user.is_staff:
             return Response({'error': 'Admin only'}, status=403)
-
         doc_id = request.data.get('document_id')
         try:
             doc = LegalDocument.objects.get(id=doc_id)
-            doc.delete()  # cascades to chunks
+            doc.delete()
             return Response({'message': 'Document deleted successfully'})
         except LegalDocument.DoesNotExist:
             return Response({'error': 'Document not found'}, status=404)
 
 
 def extract_chunks_from_data(data, law_name):
-    """Extract text chunks from legal JSON data"""
     chunks = []
 
     def clean_text(text):
@@ -143,7 +128,6 @@ def extract_chunks_from_data(data, law_name):
 
     content = data.get('structured_content', {})
 
-    # Preamble
     preamble = clean_text(content.get('preamble', ''))
     if preamble and len(preamble) > 100:
         chunks.append({
@@ -153,15 +137,10 @@ def extract_chunks_from_data(data, law_name):
             'article_title': 'Preamble',
         })
 
-    # Articles
-    articles = content.get('articles', [])
-    for article in articles:
+    for article in content.get('articles', []):
         number = article.get('number', '')
         title_text = article.get('title', '')
-        full_text = clean_text(
-            article.get('full_text', '') or article.get('content', '')
-        )
-
+        full_text = clean_text(article.get('full_text', '') or article.get('content', ''))
         if full_text and len(full_text) > 50:
             chunk_text = full_text[:800] if len(full_text) > 800 else full_text
             chunks.append({
@@ -172,6 +151,9 @@ def extract_chunks_from_data(data, law_name):
             })
 
     return chunks
+
+
+# ── Ask Bot ────────────────────────────────────────────────────────────────────
 
 class AskBotView(APIView):
     permission_classes = [IsAuthenticated]
@@ -199,38 +181,47 @@ class AskBotView(APIView):
             image_base64 = None
             file_type = None
 
-            # ── Handle PDF ────────────────────────────────
             if pdf_file:
                 extracted_text = extract_pdf_text(pdf_file)
                 file_type = 'pdf'
                 if not question:
-                    question = "Please analyse this legal document and explain what it says."
+                    question = "Please analyse this legal document and explain what it says and what my rights are."
 
-            # ── Handle Image ──────────────────────────────
             if image_file:
                 image_data = image_file.read()
                 image_base64 = base64.b64encode(image_data).decode('utf-8')
                 file_type = 'image'
                 if not question:
-                    question = "Please analyse this legal document image and explain what it says."
+                    question = "Please analyse this legal document image and explain what it says and what my rights are."
 
-            # ── Build full question with context ──────────
             full_question = question
             if extracted_text:
                 full_question = f"{question}\n\nDocument content:\n{extracted_text[:2000]}"
 
-            from .legal_bot import ask, ask_with_image
-            if image_base64:
-                result = ask_with_image(question, image_base64, image_file.content_type)
-            else:
-                result = ask(full_question)
-
-            # ── Save to history ───────────────────────────
             display_question = question
             if file_type == 'pdf':
                 display_question = f"📄 PDF: {question}"
             elif file_type == 'image':
                 display_question = f"📷 Image: {question}"
+
+            from .legal_bot import ask, ask_with_image
+
+            # ── Run Ollama in background thread ────────
+            # This prevents Django from blocking and keeps
+            # the server responsive while Ollama processes
+            with concurrent.futures.ThreadPoolExecutor() as executor:
+                if image_base64:
+                    future = executor.submit(
+                        ask_with_image,
+                        question,
+                        image_base64,
+                        image_file.content_type
+                    )
+                else:
+                    future = executor.submit(ask, full_question)
+
+                # Wait up to 120 seconds for Ollama to respond
+                result = future.result(timeout=120)
 
             Query.objects.create(
                 user=request.user,
@@ -245,10 +236,14 @@ class AskBotView(APIView):
                 'answer': result['answer'],
                 'sources': result.get('sources', []),
                 'law': result.get('law', ''),
-                'extracted_text': extracted_text[:500] if extracted_text else None,
                 'timestamp': timezone.now().isoformat(),
             })
 
+        except concurrent.futures.TimeoutError:
+            return Response(
+                {'error': 'Request timed out. Please try a shorter question.'},
+                status=status.HTTP_504_GATEWAY_TIMEOUT
+            )
         except Exception as e:
             return Response(
                 {'error': f'Bot error: {str(e)}'},
@@ -257,7 +252,6 @@ class AskBotView(APIView):
 
 
 def extract_pdf_text(pdf_file):
-    """Extract text from uploaded PDF"""
     try:
         reader = PyPDF2.PdfReader(pdf_file)
         text = ''
@@ -268,6 +262,8 @@ def extract_pdf_text(pdf_file):
         print(f"PDF extraction error: {e}")
         return ''
 
+
+# ── Query History ──────────────────────────────────────────────────────────────
 
 class QueryHistoryView(APIView):
     permission_classes = [IsAuthenticated]
@@ -288,6 +284,8 @@ class QueryHistoryView(APIView):
         ]
         return Response({'count': len(data), 'queries': data})
 
+
+# ── Bot Status ─────────────────────────────────────────────────────────────────
 
 class BotStatusView(APIView):
     permission_classes = [IsAuthenticated]

@@ -8,6 +8,7 @@ import {
 import { login } from '../services/authService';
 import { useLanguage } from '../context/LanguageContext'; // ← add
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 type Props = {
   navigation: NativeStackNavigationProp<any>;
@@ -61,6 +62,12 @@ const LoginPage = ({ navigation }: Props) => {
     setLoading(true);
     const data = await login({ emailOrPhone, password });
     console.log('Login success:', data.user);
+    // UT44: Verify tokens stored in AsyncStorage
+    const access = await AsyncStorage.getItem('access_token');
+    const refresh = await AsyncStorage.getItem('refresh_token');
+    console.log('UT44 - ACCESS TOKEN:', access);
+    console.log('UT44 - REFRESH TOKEN:', refresh);
+
     navigation.replace('MainApp');
   } catch (err: any) {
 
@@ -111,7 +118,7 @@ const LoginPage = ({ navigation }: Props) => {
 
         <Text style={styles.welcome}>{t.welcome}</Text>
 
-        {/* Email / Phone */}
+        {/* Email*/}
         <Text style={styles.label}>{t.emailOrPhone}</Text>
         <View style={styles.inputWrapper}>
           <TextInput

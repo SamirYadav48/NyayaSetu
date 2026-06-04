@@ -33,7 +33,7 @@ const TabNavigator = () => {
         component={CitizenHomeScreen}
         options={{
           tabBarLabel: t.home,
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 20 }}>🏠</Text>,
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 20 }}></Text>,
         }}
       />
       <Tab.Screen
@@ -41,7 +41,7 @@ const TabNavigator = () => {
         component={QueryHistoryScreen}
         options={{
           tabBarLabel: t.history,
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 20 }}>🕘</Text>,
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 20 }}></Text>,
         }}
       />
       <Tab.Screen
@@ -49,7 +49,7 @@ const TabNavigator = () => {
         component={ProfileScreen}
         options={{
           tabBarLabel: t.profile,
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 20 }}>👤</Text>,
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 20 }}></Text>,
         }}
       />
     </Tab.Navigator>

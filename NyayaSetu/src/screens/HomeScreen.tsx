@@ -77,7 +77,7 @@ const CitizenHomeScreen = ({ navigation }: any) => {
 
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.menuIcon}>☰</Text>
+        <Text style={styles.menuIcon}></Text>
         <Text style={styles.headerTitle}>NyayaSetu</Text>
         <TouchableOpacity
           style={styles.profileIcon}

@@ -1,14 +1,16 @@
 # users/views.py
+import random
+import uuid
+from django.core.cache import cache
+from django.core.mail import send_mail
+from django.conf import settings
+from django.utils import timezone
+
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.views import TokenRefreshView
-from django.core.mail import send_mail
-from django.conf import settings
-from django.utils import timezone
-import uuid
 
 from .models import User
 from .serializers import RegisterSerializer, UserSerializer
@@ -67,7 +69,6 @@ class LoginView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Find user by email or phone
         user = None
         if '@' in email_or_phone:
             user = User.objects.filter(email=email_or_phone).first()
@@ -75,7 +76,6 @@ class LoginView(APIView):
             user = User.objects.filter(phone=email_or_phone).first()
 
         if not user or not user.check_password(password):
-            # ← Log failed login
             if user:
                 UserAccessLog.objects.create(
                     user=user,
@@ -88,7 +88,6 @@ class LoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED
             )
 
-        # Skip email verification for staff/admin
         if not user.is_staff:
             if user.email and not user.email_verified:
                 return Response({
@@ -103,10 +102,8 @@ class LoginView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Generate tokens
         refresh = RefreshToken.for_user(user)
 
-        # ← Log successful login
         UserAccessLog.objects.create(
             user=user,
             action='login',
@@ -254,6 +251,7 @@ NyayaSetu Team''',
 
 
 class ForgotPasswordView(APIView):
+    """Original link-based forgot password — kept for backwards compatibility"""
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -305,6 +303,7 @@ NyayaSetu Team''',
 
 
 class ResetPasswordView(APIView):
+    """Original link-based reset — kept for backwards compatibility"""
     permission_classes = [AllowAny]
 
     def post(self, request, token):
@@ -350,3 +349,157 @@ class ResetPasswordView(APIView):
             return Response({
                 'error': 'Invalid or expired reset link.'
             }, status=status.HTTP_400_BAD_REQUEST)
+
+
+# ── NEW: OTP-based in-app password reset ──────────────────────────────────────
+
+class ForgotPasswordOTPView(APIView):
+    """
+    Step 1: User enters email → sends 6-digit OTP to their email.
+    OTP stored in Django cache for 10 minutes.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        email = request.data.get('email', '').strip()
+
+        if not email:
+            return Response(
+                {'error': 'Email is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            # Don't reveal if email exists for security
+            return Response({
+                'message': 'If an account exists with this email, a code has been sent.'
+            })
+
+        # Generate 6-digit OTP
+        otp = str(random.randint(100000, 999999))
+
+        # Store in cache for 10 minutes
+        cache.set(f'reset_otp_{email}', otp, timeout=600)
+
+        # Send OTP email
+        send_mail(
+            subject='Your NyayaSetu Password Reset Code',
+            message=f'''Namaste {user.full_name}!
+
+Your password reset code is:
+
+{otp}
+
+This code expires in 10 minutes.
+
+If you did not request this, please ignore this email.
+
+NyayaSetu Team''',
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+
+        return Response({
+            'message': 'A 6-digit code has been sent to your email.'
+        })
+
+
+class VerifyResetOTPView(APIView):
+    """
+    Step 2: User enters the 6-digit OTP → verify it.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        email = request.data.get('email', '').strip()
+        otp = request.data.get('otp', '').strip()
+
+        if not email or not otp:
+            return Response(
+                {'error': 'Email and OTP are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        stored_otp = cache.get(f'reset_otp_{email}')
+
+        if not stored_otp:
+            return Response(
+                {'error': 'Code has expired. Please request a new one.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if stored_otp != otp:
+            return Response(
+                {'error': 'Invalid code. Please check and try again.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Mark as verified for 10 more minutes
+        cache.set(f'reset_verified_{email}', True, timeout=600)
+
+        return Response({'message': 'Code verified successfully.'})
+
+
+class ResetPasswordOTPView(APIView):
+    """
+    Step 3: User enters new password → reset it.
+    Only works if OTP was verified in Step 2.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        email = request.data.get('email', '').strip()
+        otp = request.data.get('otp', '').strip()
+        new_password = request.data.get('new_password', '').strip()
+        confirm_password = request.data.get('confirm_password', '').strip()
+
+        if not all([email, otp, new_password, confirm_password]):
+            return Response(
+                {'error': 'All fields are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if new_password != confirm_password:
+            return Response(
+                {'error': 'Passwords do not match'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if len(new_password) < 8:
+            return Response(
+                {'error': 'Password must be at least 8 characters long'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Verify OTP is still valid and was verified
+        stored_otp = cache.get(f'reset_otp_{email}')
+        verified = cache.get(f'reset_verified_{email}')
+
+        if not stored_otp or not verified or stored_otp != otp:
+            return Response(
+                {'error': 'Session expired. Please start over.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return Response(
+                {'error': 'User not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Reset password
+        user.set_password(new_password)
+        user.save()
+
+        # Clear OTP from cache
+        cache.delete(f'reset_otp_{email}')
+        cache.delete(f'reset_verified_{email}')
+
+        return Response({
+            'message': 'Password reset successful! You can now login with your new password.'
+        })

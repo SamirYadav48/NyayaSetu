@@ -80,7 +80,7 @@ DATABASES = {
     }
 }
 
-# Tell Django to use our custom User model
+# custom user model
 AUTH_USER_MODEL = 'users.User'
 
 # JWT + DRF
@@ -101,7 +101,7 @@ SIMPLE_JWT = {
     'BLACKLIST_AFTER_ROTATION': True,   # old tokens become invalid
 }
 
-# Allow React Native to call this API
+
 CORS_ALLOW_ALL_ORIGINS = True
 
 CORS_ALLOW_HEADERS = [

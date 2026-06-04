@@ -57,5 +57,9 @@
 	<string>NyayaSetu needs photo library access to upload legal documents</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>NyayaSetu needs to save photos</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>NyayaSetu needs microphone access to record your legal question.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>NyayaSetu needs speech recognition to transcribe your legal questions.</string>
 </dict>
 </plist>
